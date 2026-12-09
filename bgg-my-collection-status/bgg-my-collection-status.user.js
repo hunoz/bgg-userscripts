@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         BGG: My Status on Other Users' Collections
 // @namespace    https://boardgamegeek.com/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Adds a "My Status" column next to the Status column when viewing another user's BoardGameGeek collection.
 // @match        https://boardgamegeek.com/collection/user/*
 // @match        https://www.boardgamegeek.com/collection/user/*
 // @run-at       document-idle
 // @grant        none
-// @homepageURL  https://github.com/hunoz/bgg-userscripts
-// @updateURL    https://raw.githubusercontent.com/hunoz/bgg-userscripts/main/bgg-my-collection-status.user.js
-// @downloadURL  https://raw.githubusercontent.com/hunoz/bgg-userscripts/main/bgg-my-collection-status.user.js
+// @homepageURL  https://github.com/hunoz/bgg-userscripts/tree/main/bgg-my-collection-status
+// @updateURL    https://raw.githubusercontent.com/hunoz/bgg-userscripts/main/bgg-my-collection-status/bgg-my-collection-status.user.js
+// @downloadURL  https://raw.githubusercontent.com/hunoz/bgg-userscripts/main/bgg-my-collection-status/bgg-my-collection-status.user.js
 // ==/UserScript==
 
 (function () {
