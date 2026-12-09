@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BGG: My Status on Other Users' Collections
 // @namespace    https://boardgamegeek.com/
-// @version      1.0.1
-// @description  Adds a "My Status" column next to the Status column when viewing another user's BoardGameGeek collection.
+// @version      1.1.0
+// @description  Adds "My Status" and "My Comment" columns when viewing another user's BoardGameGeek collection.
 // @match        https://boardgamegeek.com/collection/user/*
 // @match        https://www.boardgamegeek.com/collection/user/*
 // @run-at       document-idle
@@ -107,6 +107,24 @@
     return tpl.innerHTML;
   }
 
+  // Returns the comment text from a collection row ('' if none), keeping line breaks.
+  function getCommentText(row) {
+    const cell = row.querySelector('td.collection_comment');
+    if (!cell) return '';
+    const clone = cell.cloneNode(true);
+    // Drop edit widgets / hidden UI that appear on your own collection page.
+    clone.querySelectorAll('script,style,form,input,button,textarea,select,[style*="display:none"],[style*="display: none"]')
+      .forEach((el) => el.remove());
+    clone.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+    clone.querySelectorAll('div,p,li').forEach((el) => el.append('\n'));
+    return clone.textContent
+      .split('\n')
+      .map((l) => l.replace(/[ \t ]+/g, ' ').trim())
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   function getDataRows(table) {
     return Array.from(table.querySelectorAll('tr')).filter(
       (tr) => tr.querySelector('td') && !tr.querySelector('th')
@@ -116,7 +134,7 @@
   // ---------- fetching your own collection ----------
 
   function cacheKey(me, subtype) {
-    return `bgg-mystatus-v2:${me.toLowerCase()}:${subtype || 'default'}`;
+    return `bgg-mystatus-v3:${me.toLowerCase()}:${subtype || 'default'}`;
   }
 
   function loadCache(key) {
@@ -138,7 +156,7 @@
   }
 
   async function fetchMyCollection(me, subtype, onProgress) {
-    const statuses = new Map(); // objectid -> [{ text, html }, ...]
+    const items = new Map(); // objectid -> { statuses: [{ text, html }], comment: string }
     const parser = new DOMParser();
 
     for (let page = 1; page <= MAX_PAGES; page++) {
@@ -159,70 +177,103 @@
         const id = getObjectId(row);
         if (!id) continue;
         // The same game can appear multiple times (e.g. different versions) — merge.
-        const lines = statuses.get(id) || [];
+        const item = items.get(id) || { statuses: [], comment: '' };
         for (const line of getStatusLines(row)) {
-          if (!lines.some((l) => l.text === line.text)) lines.push(line);
+          if (!item.statuses.some((l) => l.text === line.text)) item.statuses.push(line);
         }
-        statuses.set(id, lines);
+        const comment = getCommentText(row);
+        if (comment && !item.comment.split('\n\n').includes(comment)) {
+          item.comment = item.comment ? `${item.comment}\n\n${comment}` : comment;
+        }
+        items.set(id, item);
       }
-      onProgress && onProgress(page, statuses.size);
+      onProgress && onProgress(page, items.size);
 
       const hasNext = doc.querySelector(`a[href*="pageID=${page + 1}"]`);
       if (!hasNext) break;
       await sleep(PAGE_DELAY_MS);
     }
-    return statuses;
+    return items;
   }
 
   // ---------- UI ----------
 
-  function addColumn(table) {
-    const headerRow = Array.from(table.querySelectorAll('tr')).find((tr) => tr.querySelector('th'));
-    if (!headerRow) return null;
-
-    const headers = Array.from(headerRow.children);
-    let statusIdx = headers.findIndex(
-      (th) => th.classList.contains('collection_status') || /^\s*status\s*$/i.test(th.textContent)
-    );
-    // If the user hid the Status column, put ours right after the name column.
-    if (statusIdx < 0) statusIdx = headers.findIndex((th) => th.classList.contains('collection_objectname'));
-    if (statusIdx < 0) statusIdx = headers.length - 1;
-
-    const th = document.createElement('th');
-    th.className = 'collection_mystatus';
-    th.style.whiteSpace = 'nowrap';
-    th.innerHTML = 'My Status <a href="#" title="Refresh your collection" style="text-decoration:none">&#x21bb;</a>';
-    headers[statusIdx].after(th);
-
-    const cells = new Map(); // td -> objectid
-    for (const row of getDataRows(table)) {
-      const anchor = row.children[statusIdx];
-      if (!anchor) continue;
-      const td = document.createElement('td');
-      td.className = 'collection_status collection_mystatus'; // reuse BGG's status-cell CSS
-      td.style.fontSize = '0.9em';
-      td.textContent = 'Loading…';
-      anchor.after(td);
-      cells.set(td, getObjectId(row));
-    }
-    return { th, cells };
+  function findHeaderIndex(headers, cls, textRe) {
+    return headers.findIndex((th) => th.classList.contains(cls) || textRe.test(th.textContent));
   }
 
-  function render(cells, statuses) {
+  function addColumns(table) {
+    const headerRow = Array.from(table.querySelectorAll('tr')).find((tr) => tr.querySelector('th'));
+    if (!headerRow) return null;
+    const headers = Array.from(headerRow.children);
+
+    // Status column goes after their Status (or after the name if Status is hidden).
+    let statusIdx = findHeaderIndex(headers, 'collection_status', /^\s*status\s*$/i);
+    if (statusIdx < 0) statusIdx = findHeaderIndex(headers, 'collection_objectname', /^$/);
+    if (statusIdx < 0) statusIdx = headers.length - 1;
+
+    // Comment column goes after their Comment (or at the end if Comment is hidden).
+    let commentIdx = findHeaderIndex(headers, 'collection_comment', /^\s*comments?\s*$/i);
+    if (commentIdx < 0) commentIdx = headers.length - 1;
+
+    // Capture anchor cells by original index before inserting anything.
+    const statusTh = document.createElement('th');
+    statusTh.className = 'collection_mystatus';
+    statusTh.style.whiteSpace = 'nowrap';
+    statusTh.innerHTML = 'My Status <a href="#" title="Refresh your collection" style="text-decoration:none">&#x21bb;</a>';
+
+    const commentTh = document.createElement('th');
+    commentTh.className = 'collection_mycomment';
+    commentTh.textContent = 'My Comment';
+
+    const rows = getDataRows(table).map((row) => ({
+      row,
+      id: getObjectId(row),
+      statusAnchor: row.children[statusIdx],
+      commentAnchor: row.children[commentIdx],
+    }));
+
+    // Insert comment first so that if both share an anchor, the order is anchor, status, comment.
+    headers[commentIdx].after(commentTh);
+    headers[statusIdx].after(statusTh);
+
+    const statusCells = new Map(); // td -> objectid
+    const commentCells = new Map(); // td -> objectid
+    for (const { id, statusAnchor, commentAnchor } of rows) {
+      if (commentAnchor) {
+        const td = document.createElement('td');
+        td.className = 'collection_comment collection_mycomment'; // reuse BGG's comment-cell CSS
+        td.style.whiteSpace = 'pre-wrap';
+        commentAnchor.after(td);
+        commentCells.set(td, id);
+      }
+      if (statusAnchor) {
+        const td = document.createElement('td');
+        td.className = 'collection_status collection_mystatus'; // reuse BGG's status-cell CSS
+        td.style.fontSize = '0.9em';
+        td.textContent = 'Loading…';
+        statusAnchor.after(td);
+        statusCells.set(td, id);
+      }
+    }
+    return { statusTh, statusCells, commentCells };
+  }
+
+  function renderStatuses(cells, items) {
     for (const [td, id] of cells) {
-      const lines = id ? statuses.get(id) : undefined;
+      const item = id ? items.get(id) : undefined;
       td.textContent = '';
       td.style.color = '';
       td.style.fontStyle = '';
-      if (!lines) {
+      if (!item) {
         td.textContent = NOT_IN_COLLECTION;
         td.style.color = '#999';
         td.style.fontStyle = 'italic';
-      } else if (lines.length === 0) {
+      } else if (item.statuses.length === 0) {
         td.textContent = '(no status)';
         td.style.color = '#999';
       } else {
-        for (const line of lines) {
+        for (const line of item.statuses) {
           const div = document.createElement('div');
           div.innerHTML = sanitize(line.html);
           // Force one status per line even if BGG's element is inline.
@@ -230,6 +281,13 @@
           td.appendChild(div);
         }
       }
+    }
+  }
+
+  function renderComments(cells, items) {
+    for (const [td, id] of cells) {
+      const item = id ? items.get(id) : undefined;
+      td.textContent = (item && item.comment) || '';
     }
   }
 
@@ -247,31 +305,33 @@
     const me = await getLoggedInUsername();
     if (!me || !viewed || me.toLowerCase() === viewed.toLowerCase()) return;
 
-    const ui = addColumn(table);
+    const ui = addColumns(table);
     if (!ui) return;
 
     const subtype = new URLSearchParams(location.search).get('subtype');
     const key = cacheKey(me, subtype);
 
     async function load(force) {
-      let statuses = force ? null : loadCache(key);
-      if (!statuses) {
-        setAll(ui.cells, 'Loading…');
+      let items = force ? null : loadCache(key);
+      if (!items) {
+        setAll(ui.statusCells, 'Loading…');
+        setAll(ui.commentCells, '');
         try {
-          statuses = await fetchMyCollection(me, subtype, (page, n) =>
-            setAll(ui.cells, `Loading… (page ${page}, ${n} items)`)
+          items = await fetchMyCollection(me, subtype, (page, n) =>
+            setAll(ui.statusCells, `Loading… (page ${page}, ${n} items)`)
           );
-          saveCache(key, statuses);
+          saveCache(key, items);
         } catch (err) {
           console.error('[BGG My Status]', err);
-          setAll(ui.cells, 'Error loading');
+          setAll(ui.statusCells, 'Error loading');
           return;
         }
       }
-      render(ui.cells, statuses);
+      renderStatuses(ui.statusCells, items);
+      renderComments(ui.commentCells, items);
     }
 
-    ui.th.querySelector('a').addEventListener('click', (e) => {
+    ui.statusTh.querySelector('a').addEventListener('click', (e) => {
       e.preventDefault();
       load(true);
     });

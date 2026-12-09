@@ -8,4 +8,4 @@ Each script lives in its own folder with its own README and install link.
 
 | Script | Description |
 | --- | --- |
-| [bgg-my-collection-status](bgg-my-collection-status/) | Adds a "My Status" column when viewing another user's collection, showing your own status for each game (or "Not In Collection"). |
+| [bgg-my-collection-status](bgg-my-collection-status/) | Adds "My Status" and "My Comment" columns when viewing another user's collection, showing your own status (or "Not In Collection") and comment for each game. |
